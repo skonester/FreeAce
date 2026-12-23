@@ -1,7 +1,7 @@
 [package]
 name = "freeace"
 version = "0.8.0"
-description = "Cross-platform 7z + FreeAce GUI built with Tauri."
+description = "Free, open-source Windows archiver in the spirit of WinAce, built with Tauri."
 license = "GPL-3.0-or-later"
 authors = ["Skonester"]
 edition = "2021"
