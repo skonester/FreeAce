@@ -294,8 +294,7 @@ describe("plist version synchronization", () => {
 });
 
 describe("CHANGELOG version synchronization", () => {
-  const intro =
-    "FreeAce! A cross platform 7Z gui frontend built on Tauri V2!\n\n";
+  const intro = "FreeAce! A Windows 7Z gui frontend built on Tauri V2!\n\n";
   const downloadBlock = `# ⬇️ Downloads
 
 | win |

@@ -13,8 +13,8 @@ The command requires Node.js `^24.22.1 || >=26.12.1`, npm 12.0.1 or newer, and a
 3. Resolve Cargo updates through the local crates.io age-filter proxy in a disposable Cargo home.
 4. Reject releases younger than 72 hours, unknown registries, unapproved Git revisions, concurrent lock edits, and unverifiable publication metadata.
 5. Atomically install only the validated lockfile and remove temporary caches.
-6. Run `sync-version` and `update-metainfo.js` so Cargo, Tauri, Windows shell
-   resources, changelog URLs, and AppStream match `package.json`.
+6. Run `sync-version` so Cargo, Tauri, Windows shell resources, and changelog
+   URLs match `package.json`.
 
 Both updaters serialize their own runs. npm rollback and final Cargo lock installation compare expected bytes, preserving a concurrent process's lockfile edit instead of overwriting it.
 
@@ -26,14 +26,14 @@ The three-day delay reduces exposure to newly published supply-chain attacks; it
 
 ## Development-only advisories
 
-CI audits the production dependency graph separately (`npm audit --omit=dev`)
-and also runs `npm run audit:dev-reviewed`. `npm run u` uses the same pair of
-checks. The production audit rejects high-severity findings in shipped
-dependencies. The reviewed-dev check parses the full npm audit report and
+`npm run u` audits the production dependency graph (`npm audit --omit=dev`)
+and runs `npm run audit:dev-reviewed`. CI does not run these audits. The
+production audit rejects high-severity findings in shipped dependencies. The
+reviewed-dev check parses the full npm audit report and
 fails only when an affected installed node is not marked `dev` in
 `package-lock.json`. Proven development-only findings, including the
 WebdriverIO/Puppeteer test chain, are warnings. They do not block lockfile
-updates or CI, because they do not ship to users.
+updates, because they do not ship to users.
 
 Known GHSA entries may be listed in `scripts/npm-dev-audit.cjs` for tracking.
 Re-evaluate that list when upstream releases a compatible patched chain. A

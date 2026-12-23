@@ -291,6 +291,12 @@ fn sniff(storage: &Storage) -> Result<&'static str> {
     if starts(freeace::MAGIC) {
         return Ok(freeace::NAME);
     }
+    if starts(FREEARC_MAGIC) {
+        bail!(
+            "this is a FreeArc archive, which cannot be extracted in place yet. Use \
+             ordinary extraction"
+        );
+    }
     let is_tar = |head: &[u8]| head.len() >= 263 && &head[257..262] == b"ustar";
     if is_tar(head) {
         return Ok("tar");
@@ -366,6 +372,10 @@ fn has_embedded_7z_header(storage: &Storage) -> Result<bool> {
 /// How far into a file a self-extracting 7z stub's archive is looked for.
 pub const EMBEDDED_7Z_SCAN: usize = 4 << 20;
 
+/// FreeArc's archive signature. There is no FreeArc reader, so `sniff`
+/// refuses these instead of letting them fall through to the ZIP parser.
+pub const FREEARC_MAGIC: &[u8] = b"ArC\x01";
+
 /// Whether `bytes` holds a 7z start header whose CRC verifies, which a stray
 /// copy of the six signature bytes (in a stub's code, say) would not.
 pub fn contains_7z_start_header(bytes: &[u8]) -> bool {
@@ -417,4 +427,27 @@ const S_IFLNK: u32 = 0o120000;
 
 fn is_symlink_mode(mode: Option<u32>) -> bool {
     mode.is_some_and(|m| m & S_IFMT == S_IFLNK)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// FreeArc has no reader here. It must be refused by name, not fed to the
+    /// ZIP parser (which reports a confusing "Could not find EOCD").
+    #[test]
+    fn freearc_is_refused_by_name_not_parsed_as_zip() {
+        let dir = std::env::temp_dir().join(format!("hatchzip-freearc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("setup-1.bin");
+        let mut bytes = FREEARC_MAGIC.to_vec();
+        bytes.extend_from_slice(&[0x5a; 4096]);
+        std::fs::write(&path, &bytes).unwrap();
+        let storage = Storage::open(&path, false).unwrap();
+        let error = format!("{:#}", sniff(&storage).unwrap_err());
+        assert!(error.contains("FreeArc"), "{error}");
+        assert!(!error.contains("EOCD"), "{error}");
+        drop(storage);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

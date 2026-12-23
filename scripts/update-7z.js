@@ -25,6 +25,10 @@ const officialDownloadPage = "https://www.7-zip.org/download.html";
 const obsoletePaths = [
   "assets/linux/arm64/7zz",
   "assets/linux/x64/7zz",
+  "assets/linux/arm64/7zzs",
+  "assets/linux/x64/7zzs",
+  "assets/mac/7zz",
+  "assets/7ZIP_LICENSE_LINUX_MACOS.txt",
   "assets/win/arm64/7-ZipFar.dll",
   "assets/win/arm64/7za.dll",
   "assets/win/arm64/7za.exe",
@@ -149,29 +153,6 @@ function compactVersion(version) {
 function sourceDefinitions(version) {
   const compact = compactVersion(version);
   return [
-    {
-      name: "linux-arm64",
-      url: `https://www.7-zip.org/a/7z${compact}-linux-arm64.tar.xz`,
-      format: "tar.xz",
-      artifacts: [{ asset: "linux/arm64/7zzs", member: "7zzs" }],
-    },
-    {
-      name: "linux-x64",
-      url: `https://www.7-zip.org/a/7z${compact}-linux-x64.tar.xz`,
-      format: "tar.xz",
-      artifacts: [{ asset: "linux/x64/7zzs", member: "7zzs" }],
-      license: {
-        asset: "7ZIP_LICENSE_LINUX_MACOS.txt",
-        member: "License.txt",
-        normalization: "LF",
-      },
-    },
-    {
-      name: "mac",
-      url: `https://www.7-zip.org/a/7z${compact}-mac.tar.xz`,
-      format: "tar.xz",
-      artifacts: [{ asset: "mac/7zz", member: "7zz" }],
-    },
     {
       name: "windows-arm64-installer",
       url: `https://github.com/ip7z/7zip/releases/download/${version}/7z${compact}-arm64.exe`,

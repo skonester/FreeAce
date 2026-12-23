@@ -226,7 +226,7 @@ export function updatePlistStringValue(plist, key, value) {
 }
 
 const CHANGELOG_INTRO_ANCHOR =
-  "FreeAce! A cross platform 7Z gui frontend built on Tauri V2!\n\n";
+  "FreeAce! A Windows 7Z gui frontend built on Tauri V2!\n\n";
 
 /** Align CHANGELOG download URLs and section heading with package.json version. */
 export function syncChangelogForVersion(changelog, version) {

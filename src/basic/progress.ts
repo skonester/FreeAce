@@ -319,13 +319,18 @@ export function updateBasicStatus(text: string, errorDetail?: string): void {
     ) {
       pathLabel = `${pathLabel}.001`;
     }
+    // On "Done", errorDetail carries a non-fatal notice (for example a
+    // temporary folder that recovery will remove later).
+    const notice = errorDetail?.trim() ?? "";
+    const successText =
+      section === "compress"
+        ? "Your archive has been created successfully."
+        : "Files have been extracted successfully.";
     showBasicCompletion(
       section,
       true,
       section === "compress" ? "Archive created" : "Extraction complete",
-      section === "compress"
-        ? "Your archive has been created successfully."
-        : "Files have been extracted successfully.",
+      notice.length > 0 ? notice : successText,
       pathLabel,
     );
     if (section === "extract" && state.inputs[0]) {

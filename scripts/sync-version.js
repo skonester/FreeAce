@@ -4,11 +4,8 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import {
-  macBundleVersionFromSemver,
-  macMarketingVersionFromSemver,
   syncChangelogForVersion,
   updateCargoLockPackageVersion,
-  updatePlistStringValue,
   updateWindowsAssemblyIdentityVersion,
   updateWindowsResourceVersion,
   updateWindowsShellResourceDestinations,
@@ -23,28 +20,15 @@ const version = JSON.parse(
 
 const tauriConf = path.join(root, "src-tauri", "tauri.conf.json");
 const conf = JSON.parse(fs.readFileSync(tauriConf, "utf-8"));
-const macBundleVersion = macBundleVersionFromSemver(version);
-const macMarketingVersion = macMarketingVersionFromSemver(version);
-if (
-  conf.version !== version ||
-  conf.bundle?.macOS?.bundleVersion !== macBundleVersion
-) {
+if (conf.version !== version) {
   conf.version = version;
-  if (!conf.bundle?.macOS) {
-    console.error("tauri.conf.json is missing bundle.macOS configuration");
-    process.exit(1);
-  }
-  conf.bundle.macOS.bundleVersion = macBundleVersion;
   fs.writeFileSync(tauriConf, JSON.stringify(conf, null, 2) + "\n");
   const verify = JSON.parse(fs.readFileSync(tauriConf, "utf-8"));
-  if (
-    verify.version !== version ||
-    verify.bundle?.macOS?.bundleVersion !== macBundleVersion
-  ) {
+  if (verify.version !== version) {
     console.error(`tauri.conf.json write verification failed`);
     process.exit(1);
   }
-  console.log(`tauri.conf.json → ${version} (macOS build ${macBundleVersion})`);
+  console.log(`tauri.conf.json → ${version}`);
 }
 
 const windowsConfPath = path.join(root, "src-tauri", "tauri.windows.conf.json");
@@ -65,54 +49,6 @@ if (JSON.stringify(updatedWindowsConf) !== JSON.stringify(windowsConf)) {
     JSON.stringify(updatedWindowsConf, null, 2) + "\n",
   );
   console.log(`tauri.windows.conf.json → shell-${version}`);
-}
-
-const macInfoPath = path.join(root, "src-tauri", "Info.plist");
-const macInfo = fs.readFileSync(macInfoPath, "utf8");
-let updatedMacInfo;
-try {
-  updatedMacInfo = updatePlistStringValue(
-    macInfo,
-    "CFBundleShortVersionString",
-    macMarketingVersion,
-  );
-} catch (error) {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exit(1);
-}
-if (updatedMacInfo !== macInfo) {
-  fs.writeFileSync(macInfoPath, updatedMacInfo);
-  console.log(`Info.plist       → ${macMarketingVersion}`);
-}
-
-const finderInfoPath = path.join(
-  root,
-  "src-tauri",
-  "macos",
-  "FreeAceFinderSync",
-  "Info.plist",
-);
-const finderInfo = fs.readFileSync(finderInfoPath, "utf8");
-let updatedFinderInfo;
-try {
-  updatedFinderInfo = updatePlistStringValue(
-    updatePlistStringValue(
-      finderInfo,
-      "CFBundleShortVersionString",
-      macMarketingVersion,
-    ),
-    "CFBundleVersion",
-    macBundleVersion,
-  );
-} catch (error) {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exit(1);
-}
-if (updatedFinderInfo !== finderInfo) {
-  fs.writeFileSync(finderInfoPath, updatedFinderInfo);
-  console.log(
-    `Finder Info.plist → ${macMarketingVersion} (${macBundleVersion})`,
-  );
 }
 
 const cargoPath = path.join(root, "src-tauri", "Cargo.toml");

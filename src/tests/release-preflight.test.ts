@@ -29,10 +29,7 @@ describe("release preflight policy", () => {
     expect(packageJson.scripts["release:prepare"]).toContain(
       "dist:clean-release-artifacts",
     );
-    // Metainfo must be written before test:all (flatpak validates the version).
-    const workspaceBootstrap = packageJson.scripts["workspace:bootstrap"];
     const workspacePrepare = packageJson.scripts["workspace:prepare"];
-    expect(workspaceBootstrap).toContain("update-metainfo.js");
     expect(workspacePrepare).toContain("workspace:bootstrap");
     expect(workspacePrepare).toContain("test:all");
     expect(workspacePrepare.match(/test:all/g)).toHaveLength(1);
@@ -58,10 +55,7 @@ describe("release preflight policy", () => {
     expect(releaseRunner).toContain("--skip-check");
     expect(releaseRunner).toContain('FORCE_UPLOAD: "1"');
     expect(releaseRunner).toContain("dist:clean-release-artifacts");
-    expect(packageJson.scripts["release:mac:ssh"]).toBe(
-      "npm run mac:ssh:keychain && node scripts/run-release.js mac",
-    );
-    for (const platform of ["win", "mac"] as const) {
+    for (const platform of ["win"] as const) {
       const full = packageJson.scripts[`release:${platform}`];
       const resume = packageJson.scripts[`release:${platform}:resume`];
       const continuation = packageJson.scripts[`release:${platform}:continue`];
@@ -72,19 +66,6 @@ describe("release preflight policy", () => {
       expect(continuation).toContain("npm run release:licenses");
       expect(continuation).toContain(":prepared");
     }
-    for (const architecture of ["x64", "arm64"] as const) {
-      const full = packageJson.scripts[`release:linux:${architecture}`];
-      const resume =
-        packageJson.scripts[`release:linux:${architecture}:resume`];
-      const continuation =
-        packageJson.scripts[`release:linux:${architecture}:continue`];
-      expect(full).toBe(`node scripts/run-release.js linux:${architecture}`);
-      expect(resume).not.toContain("npm run release:prepare");
-      expect(continuation).toContain("release:session:verify");
-      expect(continuation).toContain("npm run release:licenses");
-      expect(continuation).toContain(":prepared");
-    }
-
     expect(packageJson.scripts["build:win"]).toContain("build:win:prepared");
     expect(packageJson.scripts["build:win"].match(/licenses/g)).toHaveLength(1);
     // Branch/clean-tree gates stay on publish entry points only, not u/u2.
@@ -96,9 +77,6 @@ describe("release preflight policy", () => {
     expect(packageJson.scripts.u2).not.toContain("release:preflight");
     expect(packageJson.scripts["release:win"]).toBe(
       "node scripts/run-release.js win",
-    );
-    expect(packageJson.scripts["release:linux"]).toBe(
-      "node scripts/run-release.js linux",
     );
     expect(packageJson.scripts["release:session:verify"]).toContain(
       "release-session.js",
@@ -112,22 +90,18 @@ describe("release preflight policy", () => {
     );
   });
 
-  it("does not duplicate checks already covered by test:all in the quality job", () => {
+  it("runs CI as one Windows job on the pinned toolchain", () => {
     const workflow = fs.readFileSync(
       path.join(process.cwd(), ".github", "workflows", "ci.yml"),
       "utf8",
     );
-    const qualityJob = workflow.match(
-      /  quality-gate:[\s\S]*?(?=\n  [a-z][a-z-]+:)/,
-    )?.[0];
-    const smokeJob = workflow.match(
-      /  smoke-build:[\s\S]*?(?=\n  [a-z][a-z-]+:)/,
-    )?.[0];
-    expect(qualityJob).toContain("npm run test:all");
-    expect(qualityJob).not.toContain("--skip-e2e");
-    expect(qualityJob).not.toContain("cargo fmt --manifest-path");
-    expect(smokeJob).toContain("npx tauri build --no-bundle");
-    expect(smokeJob).not.toMatch(/- run: npm run build\s/);
+    expect(workflow.match(/runs-on:/g)).toHaveLength(1);
+    expect(workflow).toContain("runs-on: windows-latest");
+    expect(workflow).not.toMatch(/ubuntu|macos/);
+    expect(workflow).toContain('RUST_VERSION: "1.99"');
+    expect(workflow).toContain("npm test");
+    expect(workflow).toContain("go test ./...");
+    expect(workflow).toContain("cargo test --locked");
   });
 
   it("routes betas to beta, stable releases to main, and rejects other stages", () => {

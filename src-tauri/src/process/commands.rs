@@ -18,6 +18,7 @@ use crate::validation::validate_run_7z_args;
 use super::archive_snapshot::assert_archive_identity_unchanged;
 use super::commit::{
     commit_cleanup, commit_failure_should_scrub_staging, rollback_cleanup, validate_staged_tree,
+    CommitOutcome,
 };
 use super::journal::{clear_cleanup_journal, write_cleanup_journal, CleanupJournalGuard};
 use super::quota::monitor_extract_quota;
@@ -1427,6 +1428,7 @@ impl CollectedOutput {
             warning_code: if was_cancelled { None } else { warning_code },
             stdout_truncated: self.stdout_truncated,
             stderr_truncated: self.stderr_truncated,
+            cleanup_warning: None,
         }
     }
 }
@@ -2061,12 +2063,14 @@ pub async fn run_7z(
         // The outer Result tracks whether cleanup is complete. The inner Result
         // preserves an operation error that is safe to return after ownership is
         // released (for example a commit error followed by a successful scrub).
+        // `Ok(Ok(Some(notice)))` means the output is committed but its stage
+        // cleanup was deferred to journal recovery.
         let commit_ok = !was_cancelled && (exit_code == 0 || warning_code.is_some());
         if !commit_ok {
             if let Err(error) = rollback_cleanup(&finalize_plan) {
                 Err(format!("7z operation ended, but rollback failed: {error}"))
             } else {
-                Ok(Ok(()))
+                Ok(Ok(None))
             }
         } else {
             let _ = finalize_emit.emit(
@@ -2078,7 +2082,11 @@ pub async fn run_7z(
                 },
             );
             match commit_cleanup(&finalize_app, &finalize_plan) {
-                Ok(()) => Ok(Ok(())),
+                Ok(CommitOutcome::Complete) => Ok(Ok(None)),
+                Ok(CommitOutcome::CleanupDeferred(notice)) => {
+                    eprintln!("{notice}");
+                    Ok(Ok(Some(notice)))
+                }
                 Err(error) => {
                     if commit_failure_should_scrub_staging(&finalize_plan, &error) {
                         // Safe orphan scrub (add-mode / no recovery backups).
@@ -2123,15 +2131,39 @@ pub async fn run_7z(
         Ok(result) => result,
         Err(error) => Err(format!("Archive finalization task failed: {error}")),
     };
+    let (finalize_result, cleanup_warning) = split_cleanup_warning(finalize_result);
     // Keep the operation slot fail-closed until finalization and durable
     // journal removal both succeed. A cleanup-complete operation error is
-    // returned only after the slot is released.
-    settle_archive_finalization(&state, finalize_result, || journal_guard.clear())?;
+    // returned only after the slot is released. A deferred stage cleanup
+    // releases the slot but keeps the committed journal: the next operation
+    // runs `recover_interrupted_transaction` first, so it is never overwritten.
+    let keep_committed_journal = cleanup_warning.is_some();
+    settle_archive_finalization(&state, finalize_result, || {
+        if keep_committed_journal {
+            Ok(())
+        } else {
+            journal_guard.clear()
+        }
+    })?;
     if let Some(reason) = abort_reason {
         return Err(reason);
     }
 
-    Ok(collected.into_run_result(was_cancelled, warning_code))
+    let mut result = collected.into_run_result(was_cancelled, warning_code);
+    result.cleanup_warning = cleanup_warning;
+    Ok(result)
+}
+
+/// Separate a deferred-cleanup notice from the finalization result, leaving
+/// the shape `settle_archive_finalization` expects.
+pub(crate) fn split_cleanup_warning(
+    finalize_result: Result<Result<Option<String>, String>, String>,
+) -> (Result<Result<(), String>, String>, Option<String>) {
+    match finalize_result {
+        Ok(Ok(notice)) => (Ok(Ok(())), notice),
+        Ok(Err(error)) => (Ok(Err(error)), None),
+        Err(error) => (Err(error), None),
+    }
 }
 
 #[tauri::command]

@@ -8,37 +8,19 @@ test("parseReleaseArgs accepts platform and optional release flags", () => {
     skipCheck: false,
     continueScript: "release:win:continue",
   });
-  assert.deepEqual(parseReleaseArgs(["mac", "--skip-e2e"]), {
-    platform: "mac",
-    skipCheck: false,
-    continueScript: "release:mac:continue",
-  });
-  assert.deepEqual(
-    parseReleaseArgs(["--skip-check", "--skip-e2e", "linux:x64"]),
-    {
-      platform: "linux:x64",
-      skipCheck: true,
-      continueScript: "release:linux:x64:continue",
-    },
-  );
-  assert.deepEqual(parseReleaseArgs(["linux"]), {
-    platform: "linux",
-    skipCheck: false,
-    continueScript: "release:linux:continue",
-  });
-  assert.deepEqual(parseReleaseArgs(["linux:arm64", "--skip-check"]), {
-    platform: "linux:arm64",
+  assert.deepEqual(parseReleaseArgs(["--skip-check", "--skip-e2e", "win"]), {
+    platform: "win",
     skipCheck: true,
-    continueScript: "release:linux:arm64:continue",
+    continueScript: "release:win:continue",
   });
 });
 
 test("main scopes --skip-check to the release continuation", () => {
   const calls = [];
-  main(["mac", "--skip-check"], (...args) => calls.push(args));
+  main(["win", "--skip-check"], (...args) => calls.push(args));
 
   assert.deepEqual(calls.at(-1), [
-    "release:mac:continue",
+    "release:win:continue",
     [],
     { FORCE_UPLOAD: "1" },
   ]);
@@ -63,4 +45,5 @@ test("parseReleaseArgs rejects unknown flags and platforms", () => {
   assert.throws(() => parseReleaseArgs([]), /Usage/);
   assert.throws(() => parseReleaseArgs(["bsd"]), /Usage/);
   assert.throws(() => parseReleaseArgs(["win", "mac"]), /Usage/);
+  assert.throws(() => parseReleaseArgs(["linux"]), /Usage/);
 });

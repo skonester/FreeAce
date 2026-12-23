@@ -1,5 +1,42 @@
 
-FreeAce! A cross platform 7Z gui frontend built on Tauri V2!
+FreeAce! A Windows 7Z gui frontend built on Tauri V2!
+
+## Changes in `v0.8.0:`
+
+### 2026-12-22 (12/22/26): Windows only
+
+- FreeAce now builds, tests and ships on Windows only. macOS and Linux
+  (including Flatpak) support is dropped. Their packaging files moved to
+  `legacy/` and are no longer built or tested.
+- Rust is pinned to 1.99. CI is one Windows job.
+
+### 2026-12-22 (12/22/26): Much faster Finalizing on Windows
+
+- When extracting into a folder that already exists, Finalizing now moves the
+  extracted files into place instead of copying them, as long as the
+  temporary folder and the destination are on the same local drive. Files
+  take the destination folder's permissions. On a 9.6 GB FreeArc
+  `setup-1.bin` (56,827 files, 21.3 GB), Finalizing took 32 seconds instead
+  of 30 minutes.
+
+### 2026-12-22 (12/22/26): Clear message for FreeArc in-place extraction
+
+- FreeArc archives cannot be extracted in place yet. Basic and Power now turn
+  off **Extract in place (consume archive)** and **Mount the extracted disk
+  image** for FreeArc inputs and explain why, instead of failing with
+  `Could not find EOCD`. Ordinary FreeArc extraction is unchanged.
+
+### 2026-12-22 (12/22/26): Extraction no longer reports failure when only temp cleanup fails
+
+- On Windows, removing the temporary extraction folder now retries for a few
+  seconds when another program, such as an antivirus scanner or the search
+  indexer, still has a freshly extracted file open. Before, this failed at
+  once with `Access is denied. (os error 5)`.
+- If the folder still cannot be removed, the extraction is reported as
+  complete with a notice that names the folder, instead of **Operation
+  failed**. Your files are already in place. FreeAce removes the folder before
+  the next operation or on next launch.
+- Cleanup errors now name the file or folder that could not be removed.
 
 ## Changes in `v0.7.0:`
 

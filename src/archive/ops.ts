@@ -221,15 +221,23 @@ export async function runAction() {
     devLog(`Exit code: ${result.code}`);
 
     if (result.code === 0) {
-      setStatus("Done", 2000);
+      // A cleanup warning means the output is in place; only FreeAce's
+      // temporary folder is left for recovery to remove. Still a success.
+      setStatus("Done", 2000, result.cleanup_warning);
       hideProgress();
       if (isDebugEnabled()) {
         debugLog(`${mode} operation finished successfully.`);
       }
-      showToast(
-        mode === "extract" ? "Extraction complete." : "Archive created.",
-        "success",
-      );
+      if (result.cleanup_warning) {
+        if (getWorkspaceMode() !== "basic") {
+          showToast(truncateForDialog(result.cleanup_warning, 1000), "info", 0);
+        }
+      } else {
+        showToast(
+          mode === "extract" ? "Extraction complete." : "Archive created.",
+          "success",
+        );
+      }
       // Clear every mirrored password field after a successful operation.
       clearPasswordFields();
     } else {

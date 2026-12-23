@@ -201,6 +201,9 @@ fn open(request: &Request, writable: bool) -> Result<(State, Paths), String> {
     open_request(request, writable, true)
 }
 
+const FREEARC_IN_PLACE_REFUSAL: &str =
+    "FreeArc archives cannot be extracted in place yet. Turn off Consume archive and use ordinary extraction.";
+
 fn open_request(request: &Request, writable: bool, legacy: bool) -> Result<(State, Paths), String> {
     plain_path(&request.archive)?;
     plain_path(&request.destination)?;
@@ -223,6 +226,9 @@ fn open_request(request: &Request, writable: bool, legacy: bool) -> Result<(Stat
         }
     } else if request.keep_archive || request.mount_image {
         return Err("Resume the interrupted extraction with Consume archive enabled and automatic mounting disabled.".into());
+    }
+    if crate::archive_detect::is_freearc_archive(&primary) {
+        return Err(FREEARC_IN_PLACE_REFUSAL.into());
     }
     let state = session::open(
         &primary,
@@ -1126,6 +1132,34 @@ mod tests {
         assert_eq!(fs::read(&archive).unwrap(), before);
         assert!(!request.destination.exists());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn freearc_is_refused_clearly_and_untouched() {
+        for name in ["setup-1.bin", "payload.arc"] {
+            let dir = workspace("freearc");
+            let archive = dir.join(name);
+            let mut bytes = b"ArC\x01".to_vec();
+            bytes.extend_from_slice(&[0x5a; 4096]);
+            fs::write(&archive, &bytes).unwrap();
+            let request = Request {
+                archive: archive.clone(),
+                destination: dir.join("output"),
+                password: None,
+                keep_archive: false,
+                mount_image: false,
+            };
+            for writable in [false, true] {
+                let error = open(&request, writable)
+                    .err()
+                    .expect("FreeArc must be refused");
+                assert_eq!(error, FREEARC_IN_PLACE_REFUSAL);
+            }
+            assert_eq!(fs::read(&archive).unwrap(), bytes);
+            assert!(!request.destination.exists());
+            assert!(!Paths::for_archive(&archive).journal.exists());
+            fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]

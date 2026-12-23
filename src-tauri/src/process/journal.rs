@@ -1115,6 +1115,11 @@ pub(crate) struct MoveRecord {
     /// Recovery never removes a same-name object without matching this value.
     #[serde(default)]
     pub(crate) publish_identity: Option<FileIdentity>,
+    /// Planned to be published by renaming the staged entry itself (same local
+    /// volume, no links inside). Rollback renames it back after an identity
+    /// check. Written in the move plan before publishing starts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) rename_publish: bool,
 }
 
 pub(crate) fn cleanup_journal_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {

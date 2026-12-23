@@ -110,6 +110,69 @@ pub fn create_inheriting_stage_dir(path: &Path) -> io::Result<()> {
     create_inheriting_stage_dir_open(path).map(drop)
 }
 
+/// After a staged entry is renamed into its destination, make its DACL (and
+/// every descendant's) inherit from the new parent, as if it had been created
+/// there. Explicit ACEs inside the tree are removed: staged entries can carry
+/// explicit grants from the private stage, and the copy path, which creates
+/// fresh objects, never keeps them either. Callers must ensure the tree holds
+/// no reparse points.
+#[cfg(windows)]
+pub(crate) fn reset_tree_to_inherited_dacl(path: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::Security::Authorization::{
+        ProgressInvokeNever, TreeResetNamedSecurityInfoW, SE_FILE_OBJECT,
+    };
+    use windows_sys::Win32::Security::{
+        InitializeAcl, ACL, ACL_REVISION, DACL_SECURITY_INFORMATION,
+        UNPROTECTED_DACL_SECURITY_INFORMATION,
+    };
+
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    // An empty, DWORD-aligned ACL: no explicit entries on the root, so its DACL
+    // is exactly what the new parent passes down.
+    let mut acl_buffer = [0u32; 4];
+    let acl = acl_buffer.as_mut_ptr().cast::<ACL>();
+    if unsafe { InitializeAcl(acl, std::mem::size_of_val(&acl_buffer) as u32, ACL_REVISION) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let status = unsafe {
+        TreeResetNamedSecurityInfoW(
+            wide.as_mut_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            acl,
+            std::ptr::null_mut(),
+            0, // KeepExplicit: drop explicit ACEs below the root as well
+            None,
+            ProgressInvokeNever,
+            std::ptr::null_mut(),
+        )
+    };
+    if status != 0 {
+        return Err(io::Error::from_raw_os_error(status as i32));
+    }
+    Ok(())
+}
+
+/// True when `path` lives on a network drive. Moved entries on a share would
+/// get their ACL recomputed by our client, not the server, so publishing there
+/// keeps the copy path that lets the server assign the ACL.
+#[cfg(windows)]
+pub(crate) fn is_remote_volume(path: &Path) -> io::Result<bool> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetVolumePathNameW};
+    const DRIVE_REMOTE: u32 = 4;
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut root = vec![0u16; 32_768];
+    if unsafe { GetVolumePathNameW(wide.as_ptr(), root.as_mut_ptr(), root.len() as u32) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(unsafe { GetDriveTypeW(root.as_ptr()) } == DRIVE_REMOTE)
+}
+
 #[cfg(windows)]
 #[repr(C)]
 union NtIoStatusValue {
@@ -1142,35 +1205,143 @@ fn mark_handle_deleted(file: &std::fs::File) -> io::Result<()> {
     Ok(())
 }
 
+/// Remove every child of `directory` through handles. On failure, returns the
+/// entry (relative to the removed root) that could not be removed, so the
+/// caller can say which file blocked cleanup instead of a bare OS error.
 #[cfg(windows)]
-fn remove_directory_contents_relative(directory: &std::fs::File) -> io::Result<()> {
+fn remove_directory_contents_tracked(
+    directory: &std::fs::File,
+    relative: &Path,
+) -> Result<(), (std::path::PathBuf, io::Error)> {
     use std::os::windows::fs::MetadataExt as _;
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
     };
 
-    for name in list_directory_children(directory)? {
+    let children =
+        list_directory_children(directory).map_err(|error| (relative.to_path_buf(), error))?;
+    for name in children {
         if name == "." || name == ".." || name.is_empty() {
             continue;
         }
-        let child = open_relative_for_cleanup(directory, &name)?;
-        let attributes = child.metadata()?.file_attributes();
+        let child_relative = relative.join(&name);
+        let child = open_relative_for_cleanup(directory, &name)
+            .map_err(|error| (child_relative.clone(), error))?;
+        let attributes = child
+            .metadata()
+            .map_err(|error| (child_relative.clone(), error))?
+            .file_attributes();
         if attributes & FILE_ATTRIBUTE_REPARSE_POINT == 0
             && attributes & FILE_ATTRIBUTE_DIRECTORY != 0
         {
-            remove_directory_contents_relative(&child)?;
+            remove_directory_contents_tracked(&child, &child_relative)?;
         }
-        mark_handle_deleted(&child)?;
+        mark_handle_deleted(&child).map_err(|error| (child_relative, error))?;
     }
     Ok(())
 }
 
+/// Delays between attempts when Windows refuses a cleanup step because another
+/// process (typically an antivirus scanner or the search indexer reading
+/// freshly written files) still holds an entry open. About 7.5 seconds in all.
+#[cfg(windows)]
+pub(crate) const TRANSIENT_CLEANUP_RETRY_DELAYS: &[std::time::Duration] = &[
+    std::time::Duration::from_millis(100),
+    std::time::Duration::from_millis(200),
+    std::time::Duration::from_millis(400),
+    std::time::Duration::from_millis(800),
+    std::time::Duration::from_millis(1500),
+    std::time::Duration::from_millis(2000),
+    std::time::Duration::from_millis(2500),
+];
+
+/// Errors that a scanner or indexer holding a file open produces and that
+/// usually clear on their own: access denied (5, also returned for
+/// delete-pending entries), sharing violation (32), lock violation (33), and
+/// directory not empty (145, when a child is still delete-pending).
+#[cfg(windows)]
+fn is_transient_windows_cleanup_error(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(5 | 32 | 33 | 145))
+}
+
+#[cfg(windows)]
+fn retry_transient_cleanup<T, E>(
+    delays: &[std::time::Duration],
+    mut operation: impl FnMut() -> Result<T, E>,
+    io_error: impl Fn(&E) -> &io::Error,
+) -> Result<T, E> {
+    let mut attempt = 0;
+    loop {
+        match operation() {
+            Ok(value) => return Ok(value),
+            Err(error)
+                if attempt < delays.len()
+                    && is_transient_windows_cleanup_error(io_error(&error)) =>
+            {
+                std::thread::sleep(delays[attempt]);
+                attempt += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// No-replace MoveFileW that keeps the OS error code, so callers can tell a
+/// transient lock from a permanent failure.
+#[cfg(windows)]
+fn move_no_replace_io(source: &Path, target: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileW;
+
+    let source_wide: Vec<u16> = source
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let target_wide: Vec<u16> = target
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    if unsafe { MoveFileW(source_wide.as_ptr(), target_wide.as_ptr()) } != 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
 /// Quarantine and recursively remove a directory only when both the pre-rename
 /// handle and the caller's recorded identity approve the quarantined object.
-pub(crate) fn quarantine_directory_if<F>(path: &Path, mut verify: F) -> io::Result<bool>
+///
+/// On Windows, a rename or delete refused by a transient lock (see
+/// `is_transient_windows_cleanup_error`) is retried for a few seconds. If
+/// removal still fails after the rename, the directory is renamed back to its
+/// original name so journal recovery can find and retry it.
+pub(crate) fn quarantine_directory_if<F>(path: &Path, verify: F) -> io::Result<bool>
 where
     F: FnMut(&std::fs::File) -> io::Result<bool>,
 {
+    #[cfg(windows)]
+    {
+        quarantine_directory_if_with_retry(path, verify, TRANSIENT_CLEANUP_RETRY_DELAYS)
+    }
+    #[cfg(not(windows))]
+    {
+        quarantine_directory_if_with_retry(path, verify, &[])
+    }
+}
+
+pub(crate) fn quarantine_directory_if_with_retry<F>(
+    path: &Path,
+    mut verify: F,
+    retry_delays: &[std::time::Duration],
+) -> io::Result<bool>
+where
+    F: FnMut(&std::fs::File) -> io::Result<bool>,
+{
+    #[cfg(not(windows))]
+    let _ = retry_delays;
+
     #[cfg(unix)]
     {
         use std::os::fd::AsRawFd as _;
@@ -1256,9 +1427,26 @@ where
         };
         let source_identity = crate::process::file_identity(&source).map_err(io::Error::other)?;
         let quarantine = path.with_file_name(quarantine_component()?);
-        crate::process::rename_file_no_replace(path, &quarantine).map_err(io::Error::other)?;
+        retry_transient_cleanup(
+            retry_delays,
+            || move_no_replace_io(path, &quarantine),
+            |error| error,
+        )
+        .map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "Could not move folder {} aside for removal: {error}",
+                    path.display()
+                ),
+            )
+        })?;
         let restore = |reason: String| -> io::Result<bool> {
-            match crate::process::rename_file_no_replace(&quarantine, path) {
+            match retry_transient_cleanup(
+                retry_delays,
+                || move_no_replace_io(&quarantine, path),
+                |error| error,
+            ) {
                 Ok(()) => Err(io::Error::other(reason)),
                 Err(restore_error) => Err(io::Error::other(format!(
                     "{reason} The entry was preserved beside {} under {} because its original name could not be restored: {restore_error}",
@@ -1284,8 +1472,27 @@ where
             );
         }
         drop(named);
-        remove_directory_contents_relative(&source)?;
-        mark_handle_deleted(&source)?;
+        let removal = retry_transient_cleanup(
+            retry_delays,
+            || {
+                remove_directory_contents_tracked(&source, Path::new(""))?;
+                mark_handle_deleted(&source).map_err(|error| (std::path::PathBuf::new(), error))
+            },
+            |(_, error)| error,
+        );
+        if let Err((relative, error)) = removal {
+            // Report the entry under the original name: restore puts it back there.
+            let failed = if relative.as_os_str().is_empty() {
+                path.to_path_buf()
+            } else {
+                path.join(&relative)
+            };
+            return restore(format!(
+                "Could not delete {} while removing folder {}: {error}",
+                failed.display(),
+                path.display()
+            ));
+        }
         Ok(true)
     }
 
@@ -2892,6 +3099,108 @@ mod tests {
         assert!(
             leftover.is_empty(),
             "successful cleanup must not leave a quarantine name"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(windows)]
+    fn open_without_share_delete(path: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(path)
+            .expect("open locked file without FILE_SHARE_DELETE")
+    }
+
+    #[cfg(windows)]
+    fn unique_quarantine_test_root(label: &str) -> std::path::PathBuf {
+        let mut random = [0u8; 8];
+        getrandom::fill(&mut random).expect("random test suffix");
+        let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+        let root = std::env::temp_dir().join(format!("freeace-{label}-{suffix}"));
+        std::fs::create_dir_all(&root).expect("test root");
+        root
+    }
+
+    #[cfg(windows)]
+    fn quarantine_leftovers(root: &Path) -> usize {
+        std::fs::read_dir(root)
+            .expect("test root entries")
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".freeace-quarantine-")
+            })
+            .count()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn quarantine_directory_retries_until_a_scanner_style_lock_is_released() {
+        let root = unique_quarantine_test_root("dir-quarantine-retry");
+        let path = root.join("stage");
+        std::fs::create_dir_all(path.join("nested")).expect("owned stage");
+        let locked_path = path.join("nested").join("setup.exe");
+        std::fs::write(&locked_path, b"payload").expect("staged file");
+        let lock = open_without_share_delete(&locked_path);
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(lock);
+        });
+
+        let delays = [std::time::Duration::from_millis(100); 20];
+        let removed = quarantine_directory_if_with_retry(&path, |_| Ok(true), &delays);
+        releaser.join().expect("lock releaser");
+
+        assert!(
+            removed.expect("cleanup must succeed once the lock is released"),
+            "owned directory must be removed"
+        );
+        assert!(!path.exists(), "stage must be gone after the retry");
+        assert_eq!(
+            quarantine_leftovers(&root),
+            0,
+            "no quarantine name may remain"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn quarantine_directory_persistent_lock_keeps_stage_under_its_name_and_names_the_path() {
+        let root = unique_quarantine_test_root("dir-quarantine-locked");
+        let path = root.join("stage");
+        std::fs::create_dir(&path).expect("owned stage");
+        let locked_path = path.join("setup.exe");
+        std::fs::write(&locked_path, b"payload").expect("staged file");
+        let lock = open_without_share_delete(&locked_path);
+
+        let delays = [std::time::Duration::from_millis(10); 2];
+        let error = quarantine_directory_if_with_retry(&path, |_| Ok(true), &delays)
+            .expect_err("a lock that never clears must fail");
+        let message = error.to_string();
+        assert!(
+            message.contains(&path.display().to_string()),
+            "error must name the folder being removed: {message}"
+        );
+        assert!(
+            path.is_dir(),
+            "stage must stay under its recorded name for journal recovery"
+        );
+        assert_eq!(
+            quarantine_leftovers(&root),
+            0,
+            "no quarantine name may remain"
+        );
+
+        drop(lock);
+        assert!(
+            quarantine_directory_if_with_retry(&path, |_| Ok(true), &[]).expect("retry"),
+            "cleanup must succeed once the lock is gone"
         );
         let _ = std::fs::remove_dir_all(root);
     }

@@ -254,6 +254,7 @@ export function assertRunResult(value: unknown): asserts value is {
   warning_code?: number;
   stdout_truncated?: boolean;
   stderr_truncated?: boolean;
+  cleanup_warning?: string;
 } {
   if (
     !value ||

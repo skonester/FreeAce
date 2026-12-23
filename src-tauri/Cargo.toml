@@ -1,6 +1,6 @@
 [package]
 name = "freeace"
-version = "0.7.0"
+version = "0.8.0"
 description = "Cross-platform 7z + FreeAce GUI built with Tauri."
 license = "GPL-3.0-or-later"
 authors = ["Skonester"]
@@ -10,7 +10,7 @@ edition = "2021"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
+tauri = { version = "2", features = ["tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-shell = "2"

@@ -251,6 +251,19 @@ pub async fn detect_freeace_archive(path: String) -> Result<bool, String> {
         .map_err(|error| format!("FreeAce detection worker failed: {error}"))?
 }
 
+/// Whether `path` starts with the FreeArc signature, so the frontend can
+/// turn off options (in-place extraction, image mounting) that FreeArc
+/// archives do not support yet.
+#[tauri::command]
+pub async fn detect_freearc_archive(path: String) -> Result<bool, String> {
+    tokio::task::spawn_blocking(move || {
+        let resolved = crate::path_safety::resolve_regular_file_input(std::path::Path::new(&path))?;
+        Ok(is_freearc_archive(&resolved))
+    })
+    .await
+    .map_err(|error| format!("FreeArc detection worker failed: {error}"))?
+}
+
 fn is_freeace_file(path: &str) -> Result<bool, String> {
     let resolved = crate::path_safety::resolve_regular_file_input(std::path::Path::new(path))?;
     let mut file = crate::path_safety::open_regular_file_nofollow(&resolved)?;

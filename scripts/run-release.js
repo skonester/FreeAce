@@ -8,10 +8,6 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const CONTINUE_SCRIPTS = {
   win: "release:win:continue",
-  mac: "release:mac:continue",
-  linux: "release:linux:continue",
-  "linux:x64": "release:linux:x64:continue",
-  "linux:arm64": "release:linux:arm64:continue",
 };
 
 function npmCommand() {

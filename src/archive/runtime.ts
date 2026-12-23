@@ -36,6 +36,13 @@ export interface Run7zResult {
   warning_code?: number;
   stdout_truncated?: boolean;
   stderr_truncated?: boolean;
+  /** Output was published, but the temporary folder is still being removed. */
+  cleanup_warning?: string;
+}
+
+/** Record a deferred-cleanup notice. The operation itself succeeded. */
+function logCleanupWarning(result: Run7zResult): void {
+  if (result.cleanup_warning) log(result.cleanup_warning, "info");
 }
 
 const OUTPUT_TRUNCATION_LIMIT_MIB = 10;
@@ -205,6 +212,7 @@ export async function invokeGuardedRun7z(
       ...(expectedArchiveIdentity ? { expectedArchiveIdentity } : {}),
     });
     assertRunResult(result);
+    logCleanupWarning(result);
     return result;
   } finally {
     sevenZipRunInFlight = false;
@@ -230,6 +238,7 @@ export async function invokeGuardedRunFreeace(
   try {
     const result = await invokeRunFreeace<unknown>({ args });
     assertRunResult(result);
+    logCleanupWarning(result);
     return result;
   } finally {
     freeaceRunInFlight = false;

@@ -28,16 +28,10 @@ describe("bundled 7-Zip provenance", () => {
       "https://www.7-zip.org/download.html",
     );
     expect(Object.keys(provenance.sourceArchives).sort()).toEqual([
-      "linux-arm64",
-      "linux-x64",
-      "mac",
       "windows-arm64-installer",
       "windows-x64-installer",
     ]);
     expect(Object.keys(provenance.artifacts).sort()).toEqual([
-      "linux/arm64/7zzs",
-      "linux/x64/7zzs",
-      "mac/7zz",
       "win/arm64/7z.dll",
       "win/arm64/7z.exe",
       "win/arm64/7z.sfx",
@@ -60,8 +54,8 @@ describe("bundled 7-Zip provenance", () => {
 
   it("does not retain obsolete standalone or plugin assets", () => {
     const obsolete = [
-      "assets/linux/arm64/7zz",
-      "assets/linux/x64/7zz",
+      "assets/linux",
+      "assets/mac",
       "assets/win/arm64/7-ZipFar.dll",
       "assets/win/arm64/7za.dll",
       "assets/win/arm64/7za.exe",

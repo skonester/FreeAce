@@ -44,6 +44,7 @@ interface Run7zResult {
   warning_code?: number;
   stdout_truncated?: boolean;
   stderr_truncated?: boolean;
+  cleanup_warning?: string;
 }
 
 interface InjectedExtractSession {
@@ -797,6 +798,11 @@ async function run() {
       return;
     }
 
+    if (result.cleanup_warning) {
+      // Files are in place; only the temporary folder is left for recovery.
+      finish(result.cleanup_warning, 100);
+      return;
+    }
     finish(result.warning_code ? "Done (warnings)" : "Done", 100);
   } catch (err) {
     await removeProgressListeners();

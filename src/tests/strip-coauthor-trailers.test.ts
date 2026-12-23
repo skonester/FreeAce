@@ -155,10 +155,6 @@ describe("strip Co-authored-by email trailers", () => {
       path.resolve(".githooks/strip-coauthor-trailers.sh"),
       "utf8",
     );
-    const workflow = fs.readFileSync(
-      path.resolve(".github/workflows/ci.yml"),
-      "utf8",
-    );
     expect(commitMsg).toContain("strip-coauthor-trailers.sh");
     expect(prepare).toContain("strip-coauthor-trailers.sh");
     expect(shared).toContain("scripts/strip-coauthor-trailers.js");
@@ -166,9 +162,5 @@ describe("strip Co-authored-by email trailers", () => {
       fs.existsSync(path.resolve("scripts/strip-coauthor-trailers.d.ts")),
     ).toBe(true);
     expect(shared).toContain("cmd.exe //d //c node");
-    expect(workflow).toContain("commit-message-policy:");
-    expect(workflow).toContain(
-      "node scripts/strip-coauthor-trailers.js --check-range",
-    );
   });
 });

@@ -24,12 +24,6 @@ const notices = [
     source: join(root, "assets", "7ZIP_LICENSE_WINDOWS.txt"),
     destination: join(root, "public", "7zip-license-windows.txt"),
   },
-  {
-    label: `Official 7-Zip ${provenance.version} notice for Linux and macOS`,
-    fileName: "7ZIP_LICENSE_LINUX_MACOS.txt",
-    source: join(root, "assets", "7ZIP_LICENSE_LINUX_MACOS.txt"),
-    destination: join(root, "public", "7zip-license-linux-macos.txt"),
-  },
 ];
 mkdirSync(dirname(destination), { recursive: true });
 const obsoleteDestination = join(

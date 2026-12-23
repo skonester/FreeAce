@@ -21,7 +21,9 @@ shutdown.
 Verified extraction supports ZIP, 7z, tar, tar.gz/tgz, FreeAce and FreeAce SFX,
 including numbered split sets such as `backup.7z.001`. Select any existing
 numbered volume. Every volume must be present. Native ZIP spanning (`.z01`),
-RAR, and other formats continue to use ordinary extraction. Enter the archive
+RAR, and other formats continue to use ordinary extraction. FreeArc archives
+(`.arc` and FreeArc `.bin` installer payloads) are not supported yet: Basic and
+Power turn off the in-place and mount options for them. Enter the archive
 password in the existing field. A nested archive is extracted as a file and
 can be opened separately. Quick extraction from Explorer and Finder uses the
 ordinary extraction workflow.

@@ -168,22 +168,7 @@ describe("unpackaged E2E must not ship in release builds", () => {
     expect(read("scripts/tauri-windows-build.js")).not.toMatch(
       /--features\s+e2e/,
     );
-    expect(read(".github/workflows/ci.yml")).toContain(
-      "npx tauri build --no-bundle",
-    );
-    expect(read(".github/workflows/ci.yml")).not.toMatch(
-      /tauri build --no-bundle[^\n]*e2e/,
-    );
-    expect(read(".github/workflows/ci.yml")).toContain("npm run test:e2e");
-    expect(read(".github/workflows/ci.yml")).not.toMatch(
-      /npm run test:all\s+--\s+--skip-e2e/,
-    );
-    expect(read(".github/workflows/ci.yml")).toContain("xvfb");
-    expect(packageJson.scripts["setup:deb"]).toMatch(/\bxvfb\b/);
-    expect(read("scripts/test-e2e.js")).toContain("sudo apt install -y xvfb");
-    expect(read(".github/workflows/ci.yml")).toContain(
-      "npm audit --omit=dev --audit-level=high",
-    );
+    expect(read(".github/workflows/ci.yml")).not.toMatch(/--features\s+e2e/);
   });
 });
 

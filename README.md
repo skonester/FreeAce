@@ -22,8 +22,6 @@ A cross-platform 7z + FreeAce GUI built with Tauri.
 See [ARCHITECTURE.md](ARCHITECTURE.md), [CONTRIBUTING.md](CONTRIBUTING.md), and
 [SECURITY.md](SECURITY.md).
 
-
-
 ## FreeAce
 
 As a fan of the WinAce format and retro file compression in my youth I decided to make this. This is a free program meant to work with all the popular file compression formats while introducing an inspired successor to the .ace format. It is
@@ -42,26 +40,22 @@ This is meant as a personal hobby project over time.
 
 ## Supported formats
 
-| Format | Extensions | Open and extract | Create |
-| --- | --- | --- | --- |
-| FreeAce | `.freeace`, `.tar.freeace` | Yes | Yes |
-| 7z | `.7z` | Yes | Yes |
-| ZIP | `.zip` | Yes | Yes |
-| TAR | `.tar` | Yes | Yes |
-| gzip | `.gz`, `.tgz` | Yes | Yes |
-| bzip2 | `.bz2`, `.tbz2` | Yes | Yes |
-| xz | `.xz`, `.txz` | Yes | Yes |
-| RAR | `.rar` | Yes | No |
-| FreeArc | `.arc`, `.bin` | Yes | No |
-| Split volumes | `.001`, `.002`, ... | Yes | Yes |
-
+| Format        | Extensions                 | Open and extract | Create |
+| ------------- | -------------------------- | ---------------- | ------ |
+| FreeAce       | `.freeace`, `.tar.freeace` | Yes              | Yes    |
+| 7z            | `.7z`                      | Yes              | Yes    |
+| ZIP           | `.zip`                     | Yes              | Yes    |
+| TAR           | `.tar`                     | Yes              | Yes    |
+| gzip          | `.gz`, `.tgz`              | Yes              | Yes    |
+| bzip2         | `.bz2`, `.tbz2`            | Yes              | Yes    |
+| xz            | `.xz`, `.txz`              | Yes              | Yes    |
+| RAR           | `.rar`                     | Yes              | No     |
+| FreeArc       | `.arc`, `.bin`             | Yes              | No     |
+| Split volumes | `.001`, `.002`, ...        | Yes              | Yes    |
 
 to understand the format FreeAce uses for its
-.freeace format along with benchmarks 
+.freeace format along with benchmarks
 https://github.com/ValisSowilo/Gleipnir
-
-
-
 
 **Extract in place (consume archive)** verifies and publishes the output before
 removing the source. On Windows, **Disk images** mounts read-only optical media
@@ -77,14 +71,12 @@ Support is read-only and covers the built-in codecs listed in the
 
 ## System requirements
 
-- macOS 26 or later. The universal build supports Intel and Apple silicon Macs
-  that can run macOS 26+.
 - Windows 10 version 2004 (build 19041) or later, on x64 or ARM64. The modern
   Explorer integration requires a signed NSIS install.
-- Linux x64: Ubuntu 24.04+, Debian 13+, or Fedora 43+ (or a compatible
-  distribution with the required WebKitGTK runtime). The public release ships
-  x64 AppImage, DEB, RPM, and sideloaded Flatpak bundles. ARM64 AppImage/DEB/RPM
-  are published only when explicitly built for that release; Flatpak stays x64.
+
+FreeAce is Windows-only. macOS and Linux (including Flatpak) support was
+dropped in December 2026; their packaging files are kept in [legacy/](legacy/)
+for reference and are not built or tested.
 
 ## Dev
 
@@ -111,22 +103,10 @@ native build runs.
   per-user NSIS Win32 install; the MSIX is not a Store/AppX app package; it only
   grants package identity so Explorer can load the shell DLL. See
   `src-tauri/windows/shell/README.md` and `docs/QA-CONTEXT-MENUS.md`.
-- Linux `deb`, `rpm`, and Flatpak bundles include desktop `Open`, `Extract`, and
-  `Compress` actions.
-- macOS users can choose FreeAce from Finder's Open With/Get Info default-app
-  flow; FreeAce routes archive launches to the quick extract window. Packaged
-  builds also expose Finder Sync context-menu items and Finder Services:
-  **Extract with FreeAce** and **Compress with FreeAce**. Finder Sync only
-  monitors Desktop, Documents, Downloads, Movies, Music, Pictures, and
-  currently mounted volumes. Use Finder Services for files in other folders.
 
 ## Builds
 
 - Windows: `npm run build:win`
-- macOS: `npm run build:mac:universal` then `npm run build:mac:zip`
-- Linux x64: `npm run build:linux` (or `npm run build:linux:x64`)
-- Linux ARM64 (on native ARM64 hardware/emulation): `npm run build:linux:arm64`
-- Flatpak: `npm run flatpak:bundle`
 
 ## Release signing
 
@@ -135,12 +115,9 @@ native build runs.
 ## Updater setup
 
 - Updater is already configured in `src-tauri/tauri.conf.json`.
-- CI runs tests and checks on Linux, Windows, and macOS. It never builds release
-  binaries, publishes releases, or consumes release signing secrets.
-- Signed releases are intentionally explicit: run the platform-specific
-  `release:win`, `release:mac`, and `release:linux` scripts for the same version.
-  `release:linux` is x64; run `release:linux:arm64` only from a suitable ARM64
-  build environment.
+- CI runs one Windows job on Rust 1.99. It never builds release binaries,
+  publishes releases, or consumes release signing secrets.
+- Signed releases are intentionally explicit: run `release:win`.
   They stage updater manifests, artifacts, checksum files, and detached `.asc`
   signatures in the matching draft GitHub release.
 - Beta `release:*:continue` signing auto-syncs that VM's `latest-*-beta-*.json`
@@ -161,8 +138,8 @@ native build runs.
   identifier. Release scripts accept it only when the draft name and target
   commit match exactly, then set the intended `vX.Y.Z` tag during publication.
 - Each full release command prepares and runs every non-E2E quality gate once.
-  Native E2E is skipped for local release commands because CI runs it on Linux,
-  Windows, and macOS; a direct `npm run test:all` still includes E2E. If
+  Native E2E is skipped for local release commands; a direct
+  `npm run test:all` still includes E2E. If
   `release:prepare` was already run separately on the same VM, use the matching
   `release:*:resume` command; its build session is bound to the exact commit,
   lockfiles, platform, architecture, and Node/Rust toolchain and expires after

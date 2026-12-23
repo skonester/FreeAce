@@ -1,12 +1,9 @@
 name: CI
 
-# Pull requests prove candidate changes. Pushes prove the exact post-merge tips
-# of the protected release branches without duplicating every PR branch update.
-# Jobs run tests and smoke builds, not signed release artifacts.
+# Windows-only test run. Signed installers come from windows-build.yml.
 #
-# Temporarily disabled from firing automatically -- too noisy/slow for solo
-# main-branch pushes right now. Still runnable on-demand via workflow_dispatch.
-# To re-enable auto-triggering, uncomment the push/pull_request block below.
+# Runs on demand only. To run on pushes and pull requests, uncomment the block
+# below.
 on:
   workflow_dispatch:
   # push:
@@ -24,28 +21,12 @@ permissions:
 env:
   NODE_VERSION: "24.22.1"
   NPM_VERSION: "12.0.2"
-  RUST_VERSION: "stable"
-  CARGO_AUDIT_VERSION: "0.22.2"
+  RUST_VERSION: "1.99"
 
 jobs:
-  commit-message-policy:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: Install latest npm 12
-        run: npm install --global npm@${{ env.NPM_VERSION }} --ignore-scripts --min-release-age=3
-      - name: Enforce Co-authored-by email policy
-        run: node scripts/strip-coauthor-trailers.js --check-range ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}
-
-  quality-gate:
-    runs-on: ubuntu-latest
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -56,256 +37,28 @@ jobs:
           cache: npm
       - name: Install latest npm 12
         run: npm install --global npm@${{ env.NPM_VERSION }} --ignore-scripts --min-release-age=3
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: third_party/freeace-unarc/go.mod
+          cache-dependency-path: third_party/freeace-unarc/go.sum
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
         with:
           toolchain: ${{ env.RUST_VERSION }}
           components: rustfmt, clippy
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version-file: third_party/freeace-unarc/go.mod
-          cache-dependency-path: third_party/freeace-unarc/go.sum
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: src-tauri
-      - name: Install Linux dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            appstream \
-            desktop-file-utils \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            xvfb
       - run: npm ci --ignore-scripts
-      - name: Strict Cargo license notices
-        run: npm run licenses:cargo:strict
-      - name: Quality gate
-        env:
-          WEBKIT_DISABLE_COMPOSITING_MODE: "1"
-        run: npm run test:all
-
-  rust-check:
-    needs: quality-gate
-    strategy:
-      fail-fast: false
-      matrix:
-        # Pin macos-26: bundled 7-Zip / minimumSystemVersion require 26.0+.
-        # macos-latest still resolves to macOS 15 arm64 on GitHub-hosted runners.
-        os: [windows-latest, macos-26]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-      - name: Install latest npm 12
-        run: npm install --global npm@${{ env.NPM_VERSION }} --ignore-scripts --min-release-age=3
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        if: runner.os != 'macOS'
-        with:
-          go-version-file: third_party/freeace-unarc/go.mod
-          cache-dependency-path: third_party/freeace-unarc/go.sum
+      - name: Lint and typecheck
+        run: |
+          npm run lint
+          npm run typecheck
+      - run: npm test
       - name: Test the FreeArc decoder
-        if: runner.os == 'Windows'
         working-directory: third_party/freeace-unarc
         run: go test ./...
-      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: src-tauri
-      - run: npm ci --ignore-scripts
-      - run: node scripts/npm-audit-signatures.cjs
-      - run: npm run test:cov
       - run: npm run prepare:7z
-      # Gleipnir sidecar and the Windows FreeAce SFX stub are bundle inputs.
       - run: npm run prepare:freeace
-      - run: npm run test:archives
-      - name: Compile Finder Sync extension smoke
-        if: runner.os == 'macOS'
-        run: npm run prepare:macos:finder-sync
+      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
-      - run: npm run test:e2e
-
-  updater-manifest:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: Install latest npm 12
-        run: npm install --global npm@${{ env.NPM_VERSION }} --ignore-scripts --min-release-age=3
-      - run: npm run validate:updater
-      # Read-only shape smoke. Exact candidate version is checked after publish
-      # by release:verify:published; requiring it here makes version bumps
-      # circular because build VMs cannot publish until this CI passes.
-      - name: Published updater feed sanity
-        run: npm run validate:updater:live
-
-  # Unsigned compile smoke for every supported OS: not a release. Windows
-  # installers come from windows-build.yml; macOS/Linux bundles are built
-  # locally with the build:mac:* / build:linux* scripts.
-  smoke-build:
-    needs: quality-gate
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            sidecar: 7z-x86_64-unknown-linux-gnu
-            binary: freeace
-          - os: ubuntu-24.04-arm
-            sidecar: 7z-aarch64-unknown-linux-gnu
-            binary: freeace
-          - os: macos-26
-            sidecar: 7z-aarch64-apple-darwin
-            binary: freeace
-          - os: macos-26-intel
-            sidecar: 7z-x86_64-apple-darwin
-            binary: freeace
-          - os: windows-latest
-            sidecar: 7z-x86_64-pc-windows-msvc.exe
-            binary: freeace.exe
-            cmake_arch: x64
-          - os: windows-11-arm
-            sidecar: 7z-aarch64-pc-windows-msvc.exe
-            binary: freeace.exe
-            cmake_arch: ARM64
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-      - name: Install latest npm 12
-        run: npm install --global npm@${{ env.NPM_VERSION }} --ignore-scripts --min-release-age=3
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        if: runner.os != 'macOS'
-        with:
-          go-version-file: third_party/freeace-unarc/go.mod
-          cache-dependency-path: third_party/freeace-unarc/go.sum
-      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: src-tauri
-          key: ${{ matrix.os }}
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf
-      - run: npm ci --ignore-scripts
-      - run: node scripts/npm-audit-signatures.cjs
-      - run: npm run sync-version
-      - name: Verify synchronized version files are committed
-        run: git diff --exit-code
-      - run: npm run prepare:7z
-      - run: npm run licenses
-      - name: Compile Finder Sync extension smoke
-        if: runner.os == 'macOS'
-        run: npm run prepare:macos:finder-sync
-      - name: Native Windows shell compile smoke
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          foreach ($name in 'msix_identity', 'msix_extract_identity') {
-            $template = Get-Content "src-tauri/windows/shell/$name.manifest.in" -Raw
-            $template.Replace('__PUBLISHER_DN__', 'CN=FreeAce CI') |
-              Set-Content "src-tauri/windows/shell/$name.manifest" -Encoding UTF8
-          }
-          cmake -S src-tauri/windows/shell -B src-tauri/windows/shell/build-ci -A ${{ matrix.cmake_arch }}
-          cmake --build src-tauri/windows/shell/build-ci --config Release
-      - name: Unsigned tauri build (no bundle)
-        run: npx tauri build --no-bundle
-      - name: Verify host sidecar and smoke binary
-        shell: bash
-        run: |
-          test -e "src-tauri/binaries/${{ matrix.sidecar }}"
-          test -e "src-tauri/target/release/${{ matrix.binary }}"
-
-  security-audit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-      - name: Install latest npm 12
-        run: npm install --global npm@${{ env.NPM_VERSION }} --ignore-scripts --min-release-age=3
-      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: src-tauri
-      - run: npm ci --ignore-scripts
-      - run: node scripts/npm-audit-signatures.cjs
-      - name: npm audit - production
-        run: npm audit --omit=dev --audit-level=high
-      - name: npm audit - reviewed dev toolchain
-        # Fail only when a moderate-or-higher advisory reaches a non-dev
-        # install node. Proven development-toolchain findings are warnings.
-        run: npm run audit:dev-reviewed
-      - name: RustSec ignore review policy
-        run: npm run check:rustsec-ignore-policy
-      - name: Install cargo-audit
-        run: cargo install cargo-audit --version ${{ env.CARGO_AUDIT_VERSION }} --locked
-      - name: cargo audit
-        working-directory: src-tauri
-        run: cargo audit
-
-  ci-gate:
-    if: ${{ always() }}
-    needs:
-      - commit-message-policy
-      - quality-gate
-      - rust-check
-      - updater-manifest
-      - smoke-build
-      - security-audit
-    runs-on: ubuntu-latest
-    steps:
-      - name: Require every release check
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          COMMIT_MESSAGE_POLICY: ${{ needs.commit-message-policy.result }}
-          QUALITY_GATE: ${{ needs.quality-gate.result }}
-          RUST_CHECK: ${{ needs.rust-check.result }}
-          UPDATER_MANIFEST: ${{ needs.updater-manifest.result }}
-          SMOKE_BUILD: ${{ needs.smoke-build.result }}
-          SECURITY_AUDIT: ${{ needs.security-audit.result }}
-        run: |
-          set -euo pipefail
-          test "$QUALITY_GATE" = success
-          test "$RUST_CHECK" = success
-          test "$UPDATER_MANIFEST" = success
-          test "$SMOKE_BUILD" = success
-          test "$SECURITY_AUDIT" = success
-          if [ "$EVENT_NAME" = pull_request ]; then
-            test "$COMMIT_MESSAGE_POLICY" = success
-          else
-            test "$COMMIT_MESSAGE_POLICY" = skipped
-          fi

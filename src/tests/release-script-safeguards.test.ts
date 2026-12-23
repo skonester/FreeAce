@@ -40,12 +40,6 @@ import {
   officialArchiveExtractionCommand,
   validateTrusted7zPath,
 } from "../../scripts/prepare-7z-helpers.js";
-import {
-  assertBinaryContainsAppGroup,
-  assertUniversalBinaryContainsAppGroup,
-  binaryContainsUtf8String,
-  isFatMachO,
-} from "../../scripts/zip-macos-helpers.js";
 
 const require = createRequire(import.meta.url);
 const {
@@ -867,48 +861,6 @@ describe("release script safeguards", () => {
     expect(setup.match(/[^\x00-\x7F]/g)).toBeNull();
   });
 
-  it("requires the baked App Group string in the macOS host Mach-O", () => {
-    const group = "ABCD123456.run.rosie.freeace.findersync";
-    const binary = Buffer.concat([
-      Buffer.from("padding-"),
-      Buffer.from(group, "utf8"),
-      Buffer.from("-trailer"),
-    ]);
-    expect(binaryContainsUtf8String(binary, group)).toBe(true);
-    expect(() =>
-      assertBinaryContainsAppGroup(binary, group, "test host"),
-    ).not.toThrow();
-    expect(() =>
-      assertBinaryContainsAppGroup(
-        Buffer.from("no-group-here"),
-        group,
-        "test host",
-      ),
-    ).toThrow(/missing baked App Group/);
-  });
-
-  it("fails closed when lipo cannot thin a fat Mach-O for App Group checks", () => {
-    const group = "ABCD123456.run.rosie.freeace.findersync";
-    const temporaryDirectory = fs.mkdtempSync(
-      path.join(os.tmpdir(), "freeace-fat-app-group-"),
-    );
-    try {
-      const fatPath = path.join(temporaryDirectory, "fat-host");
-      // Fat magic so a whole-file fallback would incorrectly pass when the
-      // group string is present, but no valid slices for lipo to thin.
-      const fat = Buffer.alloc(128, 0);
-      fat.writeUInt32BE(0xcafebabe, 0);
-      Buffer.from(group, "utf8").copy(fat, 32);
-      fs.writeFileSync(fatPath, fat);
-      expect(isFatMachO(fat)).toBe(true);
-      expect(() =>
-        assertUniversalBinaryContainsAppGroup(fatPath, group, "test host"),
-      ).toThrow(/universal Mach-O but lipo could not thin/);
-    } finally {
-      fs.rmSync(temporaryDirectory, { recursive: true, force: true });
-    }
-  });
-
   it("requires --all before updating 7-Zip checksums", () => {
     const result = spawnSync(
       process.execPath,
@@ -956,17 +908,6 @@ describe("release script safeguards", () => {
     } finally {
       fs.rmSync(downloads, { recursive: true, force: true });
     }
-  });
-
-  it("unlocks the signing keychain without putting the password on argv", () => {
-    const source = fs.readFileSync("scripts/mac-keychain-ssh.sh", "utf8");
-    expect(source).toContain("security -i");
-    expect(source).not.toMatch(
-      /unlock-keychain -p "\$\{?KEYCHAIN_PASSWORD\}?"/,
-    );
-    expect(source).not.toMatch(
-      /set-key-partition-list[^\n]*-k "\$\{?KEYCHAIN_PASSWORD\}?"/,
-    );
   });
 
   it("uses system tar and only the trusted extractor for official archives", () => {

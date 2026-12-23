@@ -52,7 +52,6 @@ function createInitialResults() {
     noEmDash: { status: "pending" },
     changelog: { status: "pending" },
     updater: { status: "pending" },
-    flatpak: { status: "pending" },
     cargoSafeUpdate: { status: "pending" },
     cargoUpdatePolicy: { status: "pending" },
     test: { status: "pending", passed: null, failed: null, files: null },
@@ -299,13 +298,6 @@ ${colors.reset}`);
     }${colors.reset}`,
   );
   console.log(
-    `${colors.bold}Flatpak:${colors.reset}    ${
-      results.flatpak.status === "passed"
-        ? `${colors.green}✓ PASS`
-        : `${colors.red}✗ FAIL`
-    }${colors.reset}`,
-  );
-  console.log(
     `${colors.bold}Cargo Safe Update:${colors.reset} ${
       results.cargoSafeUpdate?.status === "passed"
         ? `${colors.green}✓ PASS`
@@ -430,7 +422,6 @@ function main({
   runner("noEmDash", npm, ["run", "validate:no-em-dash"], null, results);
   runner("changelog", npm, ["run", "validate:changelog"], null, results);
   runner("updater", npm, ["run", "validate:updater"], null, results);
-  runner("flatpak", npm, ["run", "validate:flatpak"], null, results);
   runner(
     "cargoSafeUpdate",
     npm,
@@ -560,7 +551,7 @@ function main({
       console.log("Release quality-gate proof recorded for this clean commit.");
     } else {
       console.error(
-        `${colors.red}Release quality-gate proof NOT recorded because the working tree is dirty. Commit generated files (e.g. run.rosie.freeace.metainfo.xml from workspace:bootstrap) and re-run test:all before any release step.${colors.reset}`,
+        `${colors.red}Release quality-gate proof NOT recorded because the working tree is dirty. Commit generated files (e.g. version files from workspace:bootstrap) and re-run test:all before any release step.${colors.reset}`,
       );
       if (qualityGate.dirtyFiles) {
         console.log("Dirty files:");

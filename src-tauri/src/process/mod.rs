@@ -136,6 +136,10 @@ pub struct RunResult {
     pub warning_code: Option<i32>,
     pub stdout_truncated: bool,
     pub stderr_truncated: bool,
+    /// Set when the output was published but FreeAce could not remove its
+    /// staging folder yet; recovery retries it. The operation succeeded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cleanup_warning: Option<String>,
 }
 
 pub struct ProcessState {

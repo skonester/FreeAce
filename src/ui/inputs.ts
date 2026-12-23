@@ -9,6 +9,7 @@ import {
   resolveExtractDestinationAutofill,
   resolveOutputArchiveAutofill,
 } from "../extract-path";
+import { refreshInPlaceAvailability } from "../archive/in-place-availability";
 import { getBasicHooks, triggerIconRefresh } from "./hooks";
 import { devLog } from "./log";
 import {
@@ -249,6 +250,9 @@ export function renderInputs() {
   }
 
   if (mode === "extract") {
+    if (signatureChanged || modeChangedForValidation) {
+      void refreshInPlaceAvailability(state.inputs);
+    }
     const extractPathInput = document.getElementById(
       "extract-path",
     ) as HTMLInputElement | null;

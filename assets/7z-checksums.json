@@ -1,7 +1,4 @@
 {
-  "linux/arm64/7zzs": "277907bc627633ec344757fe47699856cbb6e37f75cbc310d37d62cfacdd73b2",
-  "linux/x64/7zzs": "eab4c8d7f193e3d6d3237370bbcaa879a160a3f1dc82202207e27baeab79b6ac",
-  "mac/7zz": "74b0910e50ea44d9760a57fada2192cfd530ba8bffbe7b47c412a464b796cabf",
   "win/arm64/7z.dll": "a1f2e41eaf7ad40f5b1aa66a73e7fe327e64e0b7d65638a863c1e3a6fe64e667",
   "win/arm64/7z.exe": "12cd5e3050ae377b2e8ce900d576671e4fcaac13b055677599cdbf2173e5ea04",
   "win/arm64/7z.sfx": "9598f3bbca8e95391b8a356aee2e4cab93d9ac26eea47159ec725a55cf3bb32f",

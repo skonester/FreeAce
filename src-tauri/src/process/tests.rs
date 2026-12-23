@@ -372,6 +372,63 @@ fn finalization_releases_only_after_cleanup_completes() {
 }
 
 #[test]
+fn deferred_stage_cleanup_succeeds_releases_the_slot_and_keeps_the_journal() {
+    let state = RunningProcess(std::sync::Mutex::new(ProcessState {
+        cancelling: true,
+        owner_label: Some("main".to_string()),
+        ..ProcessState::idle()
+    }));
+    let notice = "Extraction complete. FreeAce could not remove its temporary folder yet";
+    let (finalize_result, warning) =
+        super::commands::split_cleanup_warning(Ok(Ok(Some(notice.to_string()))));
+    assert_eq!(warning.as_deref(), Some(notice));
+    let keep_journal = warning.is_some();
+    let clear_called = std::cell::Cell::new(false);
+    settle_archive_finalization(&state, finalize_result, || {
+        if !keep_journal {
+            clear_called.set(true);
+        }
+        Ok(())
+    })
+    .expect("a deferred cleanup is a successful operation");
+    assert!(!clear_called.get(), "the committed journal must be kept");
+    assert!(ensure_idle(&lock_process(&state).expect("state")).is_ok());
+
+    // Other outcomes carry no warning and keep their shape.
+    let (result, warning) = super::commands::split_cleanup_warning(Ok(Ok(None)));
+    assert_eq!(result, Ok(Ok(())));
+    assert!(warning.is_none());
+    let (result, warning) =
+        super::commands::split_cleanup_warning(Ok(Err("operation failed".to_string())));
+    assert_eq!(result, Ok(Err("operation failed".to_string())));
+    assert!(warning.is_none());
+    let (result, warning) =
+        super::commands::split_cleanup_warning(Err("recovery required".to_string()));
+    assert_eq!(result, Err("recovery required".to_string()));
+    assert!(warning.is_none());
+}
+
+#[test]
+fn extract_cleanup_deferred_notice_names_the_stage_and_keeps_the_cause() {
+    let stage = std::path::Path::new("D:/out/.freeace-extract-abc");
+    let error = format!(
+        "{}; published files were preserved: Could not move folder D:/out/.freeace-extract-abc aside for removal: Access is denied. (os error 5)",
+        super::commit::EXTRACT_COMMITTED_CLEANUP_FAILED
+    );
+    let notice = super::commit::extract_cleanup_deferred_notice(stage, &error);
+    assert!(notice.starts_with("Extraction complete."), "{notice}");
+    assert!(notice.contains(&stage.display().to_string()), "{notice}");
+    assert!(
+        notice.contains("Access is denied. (os error 5)"),
+        "{notice}"
+    );
+    assert!(
+        !notice.contains(super::commit::EXTRACT_COMMITTED_CLEANUP_FAILED),
+        "the internal failure prefix must not reach the user: {notice}"
+    );
+}
+
+#[test]
 fn rollback_cleanup_reports_pending_registry_failure() {
     let root = temp_root("freeace-rollback-registry-failure");
     let cache = root.join("cache");
@@ -2594,6 +2651,7 @@ fn validate_move_record_rejects_parent_dir_escape() {
         source: staged.join("file.txt"),
         target: destination.join("..").join("evil.txt"),
         publish_temp: None,
+        rename_publish: false,
         publish_identity: None,
     };
     let error = validate_move_record(&staged, &destination, &record)
@@ -2620,6 +2678,7 @@ fn persisted_move_plan_rolls_back_a_partial_merge() {
         source: source.clone(),
         target: target.clone(),
         publish_temp: None,
+        rename_publish: false,
         publish_identity: Some(
             super::journal::path_identity_with_fingerprint(&target).expect("publish identity"),
         ),
@@ -2658,6 +2717,7 @@ fn inside_destination_move_plan_rolls_back_a_partial_merge() {
         source: source.clone(),
         target: target.clone(),
         publish_temp: None,
+        rename_publish: false,
         publish_identity: Some(
             super::journal::path_identity_with_fingerprint(&target).expect("publish identity"),
         ),
@@ -2701,6 +2761,7 @@ fn persisted_move_plan_preserves_a_target_modified_in_place() {
         source,
         target: target.clone(),
         publish_temp: None,
+        rename_publish: false,
         publish_identity: Some(published),
     }];
     let move_plan_identity = write_move_plan(&staged, &plan).expect("move plan");
@@ -2737,6 +2798,7 @@ fn persisted_move_plan_preserves_a_published_directory_with_edited_children() {
         source,
         target: target.clone(),
         publish_temp: None,
+        rename_publish: false,
         publish_identity: Some(published),
     }];
     let move_plan_identity = write_move_plan(&staged, &plan).expect("move plan");
@@ -2776,6 +2838,7 @@ fn hardlink_partial_publish_rollback_uses_recorded_identity() {
         source: source.clone(),
         target: target.clone(),
         publish_temp: None,
+        rename_publish: false,
         publish_identity: Some(identity),
     }];
     rollback_move_records(&staged, &destination, &plan).expect("identity retract");
@@ -2805,6 +2868,7 @@ fn directory_partial_publish_rollback_removes_owned_tree() {
         source: source.clone(),
         target: target.clone(),
         publish_temp: None,
+        rename_publish: false,
         publish_identity: Some(identity),
     }];
     rollback_move_records(&staged, &destination, &plan).expect("owned directory retract");
@@ -2838,6 +2902,7 @@ fn directory_partial_publish_rollback_preserves_replacement_tree() {
         source: source.clone(),
         target: target.clone(),
         publish_temp: None,
+        rename_publish: false,
         publish_identity: Some(identity),
     }];
     rollback_move_records(&staged, &destination, &plan)
@@ -2872,6 +2937,7 @@ fn windows_rejects_publish_identity_without_publish_path() {
         source,
         target,
         publish_temp: None,
+        rename_publish: false,
         publish_identity: Some(identity),
     }];
     let err = rollback_move_records(&staged, &destination, &plan)
@@ -2900,6 +2966,7 @@ fn hardlink_partial_publish_rollback_fails_closed_without_identity() {
         source,
         target,
         publish_temp: None,
+        rename_publish: false,
         publish_identity: None,
     }];
     assert!(rollback_move_records(&staged, &destination, &plan).is_err());
@@ -2925,6 +2992,7 @@ fn target_local_publish_recovery_removes_only_verified_copies() {
         source: source.clone(),
         target: target.clone(),
         publish_temp: Some(publish_temp.clone()),
+        rename_publish: false,
         publish_identity: Some(publish_identity),
     }];
     let move_plan_identity = write_move_plan(&staged, &plan).expect("target-local move plan");
@@ -2966,6 +3034,7 @@ fn target_local_recovery_hydrates_append_only_identity_log() {
         source: source.clone(),
         target: target.clone(),
         publish_temp: Some(publish_temp.clone()),
+        rename_publish: false,
         publish_identity: None,
     }];
     let move_plan_identity = write_move_plan(&staged, &plan).expect("base move plan");
@@ -3035,6 +3104,7 @@ fn identity_log_hydration_uses_latest_record_per_index() {
         source: source.clone(),
         target: target.clone(),
         publish_temp: None,
+        rename_publish: false,
         publish_identity: None,
     }];
     let move_plan_identity = write_move_plan(&staged, &plan).expect("move plan");
@@ -3097,6 +3167,7 @@ fn identity_log_hydration_uses_latest_record_with_publish_temp() {
         source: source.clone(),
         target: target.clone(),
         publish_temp: Some(publish_temp.clone()),
+        rename_publish: false,
         publish_identity: None,
     }];
     let move_plan_identity = write_move_plan(&staged, &plan).expect("move plan");
@@ -3157,6 +3228,7 @@ fn target_local_publish_recovery_preserves_replacement_target() {
         source: source.clone(),
         target: target.clone(),
         publish_temp: Some(publish_temp),
+        rename_publish: false,
         publish_identity: Some(publish_identity),
     }];
     let move_plan_identity = write_move_plan(&staged, &plan).expect("target-local move plan");
@@ -3237,6 +3309,7 @@ fn persisted_move_plan_rolls_back_a_promoted_symlink() {
         source: source.clone(),
         target: target.clone(),
         publish_temp: None,
+        rename_publish: false,
         publish_identity: Some(
             super::journal::path_identity_with_fingerprint(&target).expect("publish identity"),
         ),
@@ -5662,4 +5735,106 @@ fn legacy_identity_less_current_pending_record_fails_closed_for_sibling() {
         vec![stage.to_string_lossy().to_string()]
     );
     let _ = std::fs::remove_dir_all(cache);
+}
+
+/// True when any ACE in `path`'s DACL names Everyone (S-1-1-0).
+#[cfg(windows)]
+fn dacl_mentions_everyone(path: &std::path::Path) -> bool {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{
+        GetAce, IsWellKnownSid, WinWorldSid, ACCESS_ALLOWED_ACE, ACL, DACL_SECURITY_INFORMATION,
+    };
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut descriptor = std::ptr::null_mut();
+    let status = unsafe {
+        GetNamedSecurityInfoW(
+            wide.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut dacl,
+            std::ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    assert_eq!(status, 0, "read DACL of {}", path.display());
+    let mut found = false;
+    let count = unsafe { (*dacl).AceCount };
+    for index in 0..u32::from(count) {
+        let mut ace = std::ptr::null_mut();
+        if unsafe { GetAce(dacl, index, &mut ace) } == 0 {
+            continue;
+        }
+        // Allowed and denied ACEs share this layout; SidStart begins the SID.
+        let sid =
+            unsafe { std::ptr::addr_of_mut!((*(ace as *mut ACCESS_ALLOWED_ACE)).SidStart).cast() };
+        if unsafe { IsWellKnownSid(sid, WinWorldSid) } != 0 {
+            found = true;
+        }
+    }
+    unsafe { LocalFree(descriptor) };
+    found
+}
+
+#[cfg(windows)]
+#[test]
+fn merge_into_existing_destination_moves_entries_and_inherits_destination_acl() {
+    let root = temp_root("freeace-rename-publish");
+    // The stage's parent grants Everyone read to everything below it; the
+    // destination does not. A copy-free publish must not carry that grant.
+    let stage_parent = root.join("stage-parent");
+    std::fs::create_dir_all(&stage_parent).expect("stage parent");
+    let granted = std::process::Command::new("icacls")
+        .arg(&stage_parent)
+        .args(["/grant", "*S-1-1-0:(OI)(CI)(R)"])
+        .output()
+        .expect("run icacls");
+    assert!(granted.status.success(), "icacls grant failed");
+    let staged = stage_parent.join(".freeace-extract-0123456789abcdef0123456789abcdef");
+    std::fs::create_dir_all(staged.join("sub")).expect("staged tree");
+    std::fs::write(staged.join("big.bin"), vec![7u8; 1 << 20]).expect("staged file");
+    std::fs::write(staged.join("sub").join("f.txt"), b"nested").expect("nested file");
+    assert!(dacl_mentions_everyone(&staged.join("sub").join("f.txt")));
+    let destination = root.join("destination");
+    std::fs::create_dir_all(&destination).expect("existing destination");
+    assert!(
+        !dacl_mentions_everyone(&destination),
+        "test needs a destination without an Everyone grant"
+    );
+    let file_before = super::journal::path_entry_identity(&staged.join("big.bin")).unwrap();
+    let dir_before = super::journal::path_entry_identity(&staged.join("sub")).unwrap();
+
+    merge_staged_extract(&staged, &destination, MAX_EXTRACTED_BYTES).expect("merge");
+
+    let file_after = super::journal::path_entry_identity(&destination.join("big.bin")).unwrap();
+    let dir_after = super::journal::path_entry_identity(&destination.join("sub")).unwrap();
+    assert!(
+        super::journal::file_identities_match(&file_after, &file_before),
+        "file must be moved (same file ID), not copied"
+    );
+    assert!(
+        super::journal::file_identities_match(&dir_after, &dir_before),
+        "folder must be moved (same file ID), not copied"
+    );
+    assert_eq!(
+        std::fs::read(destination.join("sub").join("f.txt")).unwrap(),
+        b"nested"
+    );
+    for path in [
+        destination.join("big.bin"),
+        destination.join("sub"),
+        destination.join("sub").join("f.txt"),
+    ] {
+        assert!(
+            !dacl_mentions_everyone(&path),
+            "{} kept the stage parent's ACL instead of inheriting the destination's",
+            path.display()
+        );
+    }
+    let _ = std::fs::remove_dir_all(root);
 }

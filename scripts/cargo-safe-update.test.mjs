@@ -785,7 +785,6 @@ test("25. dependency update entry points use guarded Cargo resolution", () => {
     const command = packageJson.scripts[name];
     assert.match(command, /npm-safe-update/);
     assert.match(command, /sync-version\.js/);
-    assert.match(command, /update-metainfo\.js/);
     assert.doesNotMatch(command, /workspace:bootstrap|format|test:all/);
   }
 });

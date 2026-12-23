@@ -439,6 +439,7 @@ pub async fn run_freeace(
         warning_code: None,
         stdout_truncated: collected.stdout_truncated,
         stderr_truncated: collected.stderr_truncated,
+        cleanup_warning: None,
     })
 }
 

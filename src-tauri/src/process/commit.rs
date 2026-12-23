@@ -5,9 +5,9 @@ use super::journal::{
     ensure_path_entry_identity, ensure_path_identity, ensure_recovery_path_unchanged,
     ensure_retract_path_matches, file_identities_match, file_identity, identity_with_file_content,
     identity_with_fingerprint_from, mark_archive_journal_committed, mark_extract_journal_committed,
-    move_plan_path, path_identity, path_identity_with_fingerprint, read_bounded_nofollow_bytes,
-    record_archive_journal_backup, record_archive_journal_published, regular_file_identity,
-    regular_file_identity_with_fingerprint, remove_directory_if_matches,
+    move_plan_path, path_entry_identity, path_identity, path_identity_with_fingerprint,
+    read_bounded_nofollow_bytes, record_archive_journal_backup, record_archive_journal_published,
+    regular_file_identity, regular_file_identity_with_fingerprint, remove_directory_if_matches,
     remove_regular_file_if_matches, sync_directory, unregister_plan_stages,
     unregister_plan_stages_strict, update_archive_journal, FileIdentity, MoveRecord,
     LEGACY_MOVE_PLAN_FILE_NAME, MAX_MOVE_IDENTITY_LOG_BYTES, MAX_MOVE_IDENTITY_RECORD_BYTES,
@@ -1446,6 +1446,7 @@ fn plan_extract_contents(
             target,
             publish_temp: None,
             publish_identity: None,
+            rename_publish: false,
         });
     }
     Ok(())
@@ -1508,6 +1509,13 @@ fn prepare_target_local_publish_paths(
             .target
             .parent()
             .ok_or_else(|| "Extraction target has no parent directory.".to_string())?;
+        // Decided before the move plan is written: the identity log requires
+        // each record's publish_temp to match the plan, so a record cannot
+        // switch between rename and copy once publishing has started.
+        if rename_publish_eligible(&record.source, parent) {
+            record.rename_publish = true;
+            continue;
+        }
         let mut publish_temp = None;
         for _ in 0..32 {
             let candidate = parent.join(format!(
@@ -1527,6 +1535,120 @@ fn prepare_target_local_publish_paths(
         })?;
         reserved.insert(publish_temp.clone());
         record.publish_temp = Some(publish_temp);
+    }
+    Ok(())
+}
+
+fn windows_volume_of(identity: &FileIdentity) -> Option<(u32, Option<u64>)> {
+    match identity {
+        FileIdentity::Windows {
+            volume_serial_number,
+            volume_serial_number_64,
+            ..
+        } => Some((*volume_serial_number, *volume_serial_number_64)),
+        FileIdentity::Unix { .. } => None,
+    }
+}
+
+/// True when walking `root` finds no symlink, junction or other reparse point.
+/// A rename-published tree has its ACL reset recursively, which must never
+/// reach through a link to something outside the destination.
+fn tree_has_no_links(root: &std::path::Path) -> bool {
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+            return false;
+        };
+        if crate::path_safety::is_link_or_reparse(&metadata) {
+            return false;
+        }
+        if metadata.is_dir() {
+            let Ok(entries) = std::fs::read_dir(&path) else {
+                return false;
+            };
+            for entry in entries {
+                let Ok(entry) = entry else {
+                    return false;
+                };
+                pending.push(entry.path());
+            }
+        }
+    }
+    true
+}
+
+/// Whether a staged top-level entry can be published by renaming it into the
+/// destination instead of copying it. Windows only for now: the stage is on the
+/// same local volume, the target is not a network share (where the server, not
+/// this client, must assign the ACL), and the tree holds no links. Other
+/// platforms keep the copy path until mode/default-ACL reapplication exists.
+#[cfg(windows)]
+fn rename_publish_eligible(source: &std::path::Path, target_parent: &std::path::Path) -> bool {
+    let same_volume = match (
+        path_entry_identity(source),
+        path_entry_identity(target_parent),
+    ) {
+        (Ok(source_identity), Ok(parent_identity)) => {
+            let (Some(source_volume), Some(parent_volume)) = (
+                windows_volume_of(&source_identity),
+                windows_volume_of(&parent_identity),
+            ) else {
+                return false;
+            };
+            match (source_volume.1, parent_volume.1) {
+                (Some(left), Some(right)) => left == right,
+                _ => source_volume.0 == parent_volume.0,
+            }
+        }
+        _ => false,
+    };
+    same_volume
+        && matches!(crate::fs_secure::is_remote_volume(target_parent), Ok(false))
+        && tree_has_no_links(source)
+}
+
+#[cfg(not(windows))]
+fn rename_publish_eligible(_source: &std::path::Path, _target_parent: &std::path::Path) -> bool {
+    false
+}
+
+/// Publish one staged entry by renaming it into place, then make its ACL
+/// inherit from the destination. The identity is journaled before the rename,
+/// so rollback and crash recovery rename it back after an identity check. A
+/// rename keeps the object, so no content fingerprint is taken.
+fn publish_by_rename<R: ExtractArtifactRecorder>(
+    recorder: &mut R,
+    identity_log: &mut MoveIdentityLogWriter,
+    plan: &mut [MoveRecord],
+    index: usize,
+) -> Result<(), String> {
+    let source = plan[index].source.clone();
+    let target = plan[index].target.clone();
+    let expected = path_entry_identity(&source)?;
+    record_publish_identity(recorder, identity_log, plan, index, &expected)?;
+    rename_file_no_replace(&source, &target)?;
+    ensure_path_entry_identity(&target, &expected).map_err(|error| {
+        format!(
+            "Extraction entry changed while it was moved into place: {} ({error})",
+            target.display()
+        )
+    })?;
+    #[cfg(windows)]
+    if let Err(error) = crate::fs_secure::reset_tree_to_inherited_dacl(&target) {
+        let restored = rename_file_no_replace(&target, &source);
+        return Err(match restored {
+            Ok(()) => format!(
+                "Could not apply the destination's permissions to {}: {error}",
+                target.display()
+            ),
+            Err(restore_error) => format!(
+                "Could not apply the destination's permissions to {}: {error}; moving it back also failed: {restore_error}",
+                target.display()
+            ),
+        });
+    }
+    if let Some(parent) = target.parent() {
+        sync_directory(parent)?;
     }
     Ok(())
 }
@@ -2035,11 +2157,11 @@ pub(crate) fn validate_move_record(
         {
             return Err("Refusing unsafe extraction publish path.".to_string());
         }
-    } else if record.publish_identity.is_some() {
+    } else if record.publish_identity.is_some() && !record.rename_publish {
         #[cfg(windows)]
         {
-            // New Windows publishes always set publish_temp for non-link roots.
-            // Only rename-published symlink/reparse roots may omit it.
+            // Non-link roots set either publish_temp (copy) or rename_publish.
+            // Only rename-published symlink/reparse roots may omit both.
             let allows_rename_publish = |path: &std::path::Path| -> bool {
                 std::fs::symlink_metadata(path)
                     .map(|metadata| crate::path_safety::is_link_or_reparse(&metadata))
@@ -2360,27 +2482,19 @@ where
             }
             Err(error) => return Err(error.to_string()),
         }
-        let publish_identity = path_identity_with_fingerprint(staged)?;
+        // A rename keeps the object and its contents, so the stage's identity
+        // (volume + file ID) is checked before and after. Hashing the whole
+        // tree here read every extracted byte three times.
+        let publish_identity = path_entry_identity(staged)?;
         if !file_identities_match(&publish_identity, expected_stage_identity) {
             return Err(
                 "Extraction stage changed before whole-stage publication and was preserved."
                     .to_string(),
             );
         }
-        let final_identity = path_identity_with_fingerprint(staged)?;
-        if !file_identities_match(&publish_identity, &final_identity)
-            || publish_identity.fingerprint() != final_identity.fingerprint()
-        {
-            return Err("Extraction stage changed before whole-stage publication.".to_string());
-        }
         rename_file_no_replace(staged, destination)?;
-        let verification_error = match path_identity_with_fingerprint(destination) {
-            Ok(actual)
-                if file_identities_match(&actual, expected_stage_identity)
-                    && actual.fingerprint() == publish_identity.fingerprint() =>
-            {
-                None
-            }
+        let verification_error = match path_entry_identity(destination) {
+            Ok(actual) if file_identities_match(&actual, expected_stage_identity) => None,
             Ok(_) => Some("published stage identity changed".to_string()),
             Err(error) => Some(error),
         };
@@ -2454,10 +2568,19 @@ where
             }
             let metadata = std::fs::symlink_metadata(&source).map_err(|e| e.to_string())?;
             if !crate::path_safety::is_link_or_reparse(&metadata) {
-                return Err(format!(
-                    "Extraction publish path missing for non-link entry: {}",
-                    source.display()
-                ));
+                if !(metadata.is_file() || metadata.is_dir()) {
+                    return Err(format!(
+                        "Archive contains an unsupported entry: {}",
+                        source.display()
+                    ));
+                }
+                if !plan[index].rename_publish {
+                    return Err(format!(
+                        "Extraction publish path missing for non-link entry: {}",
+                        source.display()
+                    ));
+                }
+                return publish_by_rename(recorder, &mut identity_log, &mut plan, index);
             }
             let expected = path_identity_with_fingerprint(&source)?;
             record_publish_identity(recorder, &mut identity_log, &mut plan, index, &expected)?;
@@ -2548,11 +2671,37 @@ where
         &[],
     )
     .map_err(|error| {
-        format!(
-            "Extraction was committed, but recovery artifact cleanup failed; published files were preserved: {error}"
-        )
+        format!("{EXTRACT_COMMITTED_CLEANUP_FAILED}; published files were preserved: {error}")
     })?;
     Ok(promoted)
+}
+
+/// Start of the error `merge_staged_extract_recorded` returns when every file
+/// was published and the commit recorded, and only removing the stage and its
+/// recovery sidecars failed.
+pub(crate) const EXTRACT_COMMITTED_CLEANUP_FAILED: &str =
+    "Extraction was committed, but recovery artifact cleanup failed";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CommitOutcome {
+    Complete,
+    /// The output is published and committed, but the stage could not be
+    /// removed yet. The committed journal must be kept: the next operation and
+    /// startup recovery retry the cleanup. The string is a user-facing notice.
+    CleanupDeferred(String),
+}
+
+/// User-facing notice for an extraction whose output is in place but whose
+/// stage cleanup must wait for recovery.
+pub(crate) fn extract_cleanup_deferred_notice(stage: &std::path::Path, error: &str) -> String {
+    let detail = error
+        .strip_prefix(EXTRACT_COMMITTED_CLEANUP_FAILED)
+        .map(|rest| rest.trim_start_matches(';').trim())
+        .unwrap_or(error);
+    format!(
+        "Extraction complete. FreeAce could not remove its temporary folder yet ({}); it will try again before the next operation and on next launch. Details: {detail}",
+        stage.display()
+    )
 }
 
 struct JournalExtractArtifactRecorder<'a> {
@@ -2642,7 +2791,11 @@ pub(crate) fn commit_protected_extract(
     Ok(())
 }
 
-pub(crate) fn commit_cleanup(app: &tauri::AppHandle, plan: &CleanupPlan) -> Result<(), String> {
+pub(crate) fn commit_cleanup(
+    app: &tauri::AppHandle,
+    plan: &CleanupPlan,
+) -> Result<CommitOutcome, String> {
+    let mut deferred_notice = None;
     let input_only = plan.staged_input_archive.is_some()
         && plan.staged_extract.is_none()
         && plan.staged_archive.is_none();
@@ -2658,7 +2811,7 @@ pub(crate) fn commit_cleanup(app: &tauri::AppHandle, plan: &CleanupPlan) -> Resu
             "Extraction stage has no creation-bound ownership identity.".to_string()
         })?;
         let mut recorder = JournalExtractArtifactRecorder { app, plan };
-        merge_staged_extract_recorded(
+        match merge_staged_extract_recorded(
             staged,
             destination,
             stage_identity,
@@ -2666,9 +2819,29 @@ pub(crate) fn commit_cleanup(app: &tauri::AppHandle, plan: &CleanupPlan) -> Resu
             true,
             &mut recorder,
             || mark_extract_journal_committed(app, plan),
-        )
-        .map_err(|e| format!("Could not promote staged extraction safely: {e}"))?;
+        ) {
+            Ok(_) => {}
+            // Output is published and the journal says committed: only the
+            // stage is left. Report it as a warning, not a failed operation.
+            Err(error)
+                if error.starts_with(EXTRACT_COMMITTED_CLEANUP_FAILED)
+                    && plan.staged_archive.is_none() =>
+            {
+                deferred_notice = Some(extract_cleanup_deferred_notice(staged, &error));
+            }
+            Err(error) => {
+                return Err(format!(
+                    "Could not promote staged extraction safely: {error}"
+                ))
+            }
+        }
         crate::launch::remember_openable_directory(app, destination);
+    }
+    if let Some(notice) = deferred_notice {
+        // The stage still exists, so keep its pending-stage registration for
+        // orphan cleanup. The caller keeps the committed journal.
+        unregister_plan_stages(plan);
+        return Ok(CommitOutcome::CleanupDeferred(notice));
     }
     if let Some((staged, destination)) = &plan.staged_archive {
         assert_archive_destination_unchanged(destination, &plan.expected_archive_family)?;
@@ -2711,5 +2884,5 @@ pub(crate) fn commit_cleanup(app: &tauri::AppHandle, plan: &CleanupPlan) -> Resu
     } else {
         unregister_plan_stages(plan);
     }
-    Ok(())
+    Ok(CommitOutcome::Complete)
 }

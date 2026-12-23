@@ -8,7 +8,6 @@ assets/**/7z.exe binary
 assets/**/7z.dll binary
 assets/**/7z.sfx binary
 assets/**/7zz binary
-assets/**/7zzs binary
 
 # Committed archive fixtures must keep exact bytes.
 zips/*.7z binary

@@ -400,6 +400,7 @@ fn main() {
             process::acknowledge_preserved_transaction,
             archive_detect::validate_archive_paths,
             archive_detect::detect_freeace_archive,
+            archive_detect::detect_freearc_archive,
             settings_store::load_settings,
             settings_store::save_settings,
             settings_store::reset_settings,

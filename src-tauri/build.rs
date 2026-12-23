@@ -3,11 +3,6 @@ use std::path::Path;
 const BINARIES: &[(&str, &str)] = &[
     ("win/x64/7z.exe", "7z-x86_64-pc-windows-msvc.exe"),
     ("win/arm64/7z.exe", "7z-aarch64-pc-windows-msvc.exe"),
-    ("mac/7zz", "7z-x86_64-apple-darwin"),
-    ("mac/7zz", "7z-aarch64-apple-darwin"),
-    ("mac/7zz", "7z-universal-apple-darwin"),
-    ("linux/x64/7zzs", "7z-x86_64-unknown-linux-gnu"),
-    ("linux/arm64/7zzs", "7z-aarch64-unknown-linux-gnu"),
 ];
 
 /// Full-runtime DLL plus the GUI SFX module, copied beside the Windows sidecar
@@ -248,11 +243,6 @@ fn required_sidecar_for_target(target_triple: &str) -> Option<&'static str> {
     match target_triple {
         "x86_64-pc-windows-msvc" => Some("7z-x86_64-pc-windows-msvc.exe"),
         "aarch64-pc-windows-msvc" => Some("7z-aarch64-pc-windows-msvc.exe"),
-        "x86_64-apple-darwin" => Some("7z-x86_64-apple-darwin"),
-        "aarch64-apple-darwin" => Some("7z-aarch64-apple-darwin"),
-        "universal-apple-darwin" => Some("7z-universal-apple-darwin"),
-        "x86_64-unknown-linux-gnu" => Some("7z-x86_64-unknown-linux-gnu"),
-        "aarch64-unknown-linux-gnu" => Some("7z-aarch64-unknown-linux-gnu"),
         _ => None,
     }
 }
@@ -473,6 +463,7 @@ fn main() {
         "acknowledge_preserved_transaction",
         "validate_archive_paths",
         "detect_freeace_archive",
+        "detect_freearc_archive",
         "load_settings",
         "save_settings",
         "reset_settings",
